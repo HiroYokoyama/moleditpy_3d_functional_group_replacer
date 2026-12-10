@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from .chemistry import relax_molecule_with_fixed_atoms, replace_atom_with_group
+from .chemistry import (
+    attach_group_to_atom,
+    open_valence,
+    relax_molecule_with_fixed_atoms,
+    replace_atom_with_group,
+)
 from .dialog import (
     DEFAULT_SETTINGS,
     WINDOW_ID,
@@ -22,7 +27,7 @@ from .groups import (
 from .settings import load_settings, save_settings
 
 PLUGIN_NAME = "3D Functional Group Replacer"
-PLUGIN_VERSION = "2.0.1"
+PLUGIN_VERSION = "2.1.0"
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
 PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9, <3.15"
 PLUGIN_AUTHOR = "HiroYokoyama"
@@ -145,9 +150,11 @@ __all__ = [
     "PLUGIN_VERSION",
     "FunctionalGroupReplacer",
     "FunctionalGroupToolbox",
+    "attach_group_to_atom",
     "get_group_smiles",
     "get_groups_by_category",
     "initialize",
+    "open_valence",
     "relax_molecule_with_fixed_atoms",
     "replace_atom_with_group",
     "search_groups",

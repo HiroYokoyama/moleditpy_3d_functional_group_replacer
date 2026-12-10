@@ -243,6 +243,96 @@ def replace_atom_with_group(
     return result
 
 
+def open_valence(mol: Chem.Mol, atom_idx: int) -> int:
+    """Number of free bonding sites on an atom: radical electrons plus implicit Hs.
+
+    An atom whose hydrogen was cut off by a bond edit is left with either a
+    radical electron (when hydrogens were explicit, ``NoImplicit``) or an
+    implicit hydrogen; either way a group can be bonded to it directly.
+    """
+    # A copy, so a freshly edited molecule without a property cache works too.
+    copy = Chem.Mol(mol)
+    copy.UpdatePropertyCache(strict=False)
+    atom = copy.GetAtomWithIdx(atom_idx)
+    if atom.GetAtomicNum() <= 1:
+        return 0
+    # Hydrogen counts held on the atom (implicit or bracket), not as atoms.
+    return atom.GetNumRadicalElectrons() + atom.GetTotalNumHs(includeNeighbors=False)
+
+
+def _free_direction(
+    coords: np.ndarray, atom_idx: int, neighbours: Sequence[int]
+) -> np.ndarray:
+    """Unit vector pointing from an atom into its least crowded direction."""
+    origin = coords[atom_idx]
+    units = []
+    for n in neighbours:
+        vec = coords[n] - origin
+        length = float(np.linalg.norm(vec))
+        if length > 1e-6:
+            units.append(vec / length)
+    if not units:
+        return np.array([1.0, 0.0, 0.0])
+    away = -np.sum(units, axis=0)
+    if np.linalg.norm(away) > 0.1:
+        return away / np.linalg.norm(away)
+    # Symmetric surroundings (planar sp2 with three bonds, linear sp):
+    # go perpendicular to them.
+    normal = np.cross(units[0], units[1]) if len(units) > 1 else np.zeros(3)
+    if np.linalg.norm(normal) < 1e-3:
+        ref = np.array([1.0, 0.0, 0.0])
+        if abs(np.dot(ref, units[0])) > 0.9:
+            ref = np.array([0.0, 1.0, 0.0])
+        normal = np.cross(units[0], ref)
+    return normal / np.linalg.norm(normal)
+
+
+def attach_group_to_atom(
+    mol: Chem.Mol,
+    anchor: int,
+    group_smiles: str,
+    relax: bool = True,
+    max_iters: int = 500,
+) -> Chem.Mol:
+    """Return a molecule with a functional group bonded to a free site on `anchor`.
+
+    Used when the atom has an open valence (a radical or an implicit hydrogen)
+    but no explicit terminal hydrogen to replace, e.g. after a C-H bond was
+    deleted in a bond editor. A placeholder hydrogen is put in the free
+    direction and then replaced, so placement and relaxation match
+    :func:`replace_atom_with_group`. The input molecule is not modified.
+    """
+    if not 0 <= anchor < mol.GetNumAtoms():
+        raise ValueError(f"Atom index {anchor} is out of range")
+    if open_valence(mol, anchor) <= 0:
+        raise ValueError(f"Atom {anchor} has no free valence to attach a group to")
+
+    rw = Chem.RWMol(mol)
+    atom = rw.GetAtomWithIdx(anchor)
+    if atom.GetNumRadicalElectrons() > 0:
+        atom.SetNumRadicalElectrons(atom.GetNumRadicalElectrons() - 1)
+    elif atom.GetNumExplicitHs() > 0:
+        atom.SetNumExplicitHs(atom.GetNumExplicitHs() - 1)
+    placeholder = rw.AddAtom(Chem.Atom(1))
+    rw.AddBond(anchor, placeholder, Chem.BondType.SINGLE)
+
+    if rw.GetNumConformers():
+        conf = rw.GetConformer()
+        coords = _positions(conf)
+        neighbours = [
+            n.GetIdx()
+            for n in rw.GetAtomWithIdx(anchor).GetNeighbors()
+            if n.GetIdx() != placeholder
+        ]
+        pos = coords[anchor] + 1.09 * _free_direction(coords, anchor, neighbours)
+        conf.SetAtomPosition(placeholder, Point3D(*map(float, pos)))
+
+    Chem.SanitizeMol(rw)
+    return replace_atom_with_group(
+        rw.GetMol(), placeholder, group_smiles, relax=relax, max_iters=max_iters
+    )
+
+
 def _place_group(
     result: Chem.Mol,
     target: int,
