@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .chemistry import replace_atom_with_group
+from .chemistry import attach_group_to_atom, open_valence, replace_atom_with_group
 from .groups import GROUP_CATEGORIES, GROUPS, get_group_smiles, search_groups
 from .settings import DEFAULT_SETTINGS
 
@@ -215,7 +215,12 @@ class FunctionalGroupReplacer(QWidget):
         self._emit_settings()
 
     def _replacement_target(self, mol: Any, atom_idx: int) -> int:
-        """Resolve a click to an explicit terminal H, or the atom itself."""
+        """Resolve a click to an explicit terminal H, or the atom itself.
+
+        In hydrogen mode, a heavy atom with no terminal hydrogen but a free
+        valence (a radical left by deleting its C-H bond) resolves to itself;
+        :meth:`replace_atom` then bonds the group to it instead.
+        """
         if not self.terminal_hydrogen_checkbox.isChecked():
             return atom_idx
         atom = mol.GetAtomWithIdx(atom_idx)
@@ -228,9 +233,12 @@ class FunctionalGroupReplacer(QWidget):
             and a.GetNeighbors()[0].GetAtomicNum() > 1
         ]
         if not hydrogens:
+            if atom.GetAtomicNum() > 1 and open_valence(mol, atom_idx) > 0:
+                return atom_idx
             raise ValueError(
-                "No terminal hydrogen on this atom. Click an explicit hydrogen or "
-                "uncheck 'Replace terminal hydrogen' to replace the atom itself."
+                "No terminal hydrogen or free valence on this atom. Click an "
+                "explicit hydrogen or uncheck 'Replace terminal hydrogen' to "
+                "replace the atom itself."
             )
         return min(hydrogens)
 
@@ -509,7 +517,12 @@ class FunctionalGroupReplacer(QWidget):
 
         try:
             target = self._replacement_target(mol, target)
-            new_mol = replace_atom_with_group(
+            attach = (
+                self.terminal_hydrogen_checkbox.isChecked()
+                and mol.GetAtomWithIdx(target).GetAtomicNum() > 1
+            )
+            edit = attach_group_to_atom if attach else replace_atom_with_group
+            new_mol = edit(
                 mol, target, group_smi, relax=self.relax_checkbox.isChecked()
             )
         except (RuntimeError, ValueError) as exc:
@@ -521,7 +534,12 @@ class FunctionalGroupReplacer(QWidget):
         # The current_mol setter stores the molecule and redraws the 3D view.
         self.context.current_mol = new_mol
         self.context.push_undo_checkpoint()
-        self.context.show_status_message(f"Replaced atom {target} with {group_name}.")
+        if attach:
+            self.context.show_status_message(f"Attached {group_name} to atom {target}.")
+        else:
+            self.context.show_status_message(
+                f"Replaced atom {target} with {group_name}."
+            )
 
     def closeEvent(self, event: Any) -> None:
         """Clean up 3D viewport labels, interactor filters, and window registration on close."""

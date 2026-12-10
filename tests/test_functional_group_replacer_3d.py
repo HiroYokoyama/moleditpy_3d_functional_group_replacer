@@ -23,6 +23,9 @@ if str(REPO_ROOT) not in sys.path:
 import functional_group_replacer_3d as module
 from functional_group_replacer_3d import settings as settings_module
 from functional_group_replacer_3d.chemistry import (
+    _free_direction,
+    attach_group_to_atom,
+    open_valence,
     relax_molecule_with_fixed_atoms,
     replace_atom_with_group,
 )
@@ -1150,3 +1153,107 @@ def test_settings_save_failure_does_not_break_dialog(qapp, caplog):
         dlg.close()
     finally:
         module._context = original_context
+
+
+def _phenyl_radical_after_bond_delete():
+    """Benzene read from XYZ (all hydrogens explicit, NoImplicit), C0-H bond deleted.
+
+    This is what a Bond Editor / XYZ Editor bond deletion leaves behind: a
+    radical ring carbon and a detached hydrogen atom.
+    """
+    from rdkit.Chem import rdDetermineBonds
+
+    benzene = _embedded("c1ccccc1")
+    mol = Chem.MolFromXYZBlock(Chem.MolToXYZBlock(benzene))
+    rdDetermineBonds.DetermineBonds(mol, charge=0)
+    h_idx = next(n.GetIdx() for n in mol.GetAtomWithIdx(0).GetNeighbors()
+                 if n.GetAtomicNum() == 1)
+    rw = Chem.RWMol(mol)
+    rw.RemoveBond(0, h_idx)
+    Chem.SanitizeMol(rw)
+    return rw.GetMol()
+
+
+def test_open_valence_counts_radicals_and_implicit_hydrogens():
+    radical = _phenyl_radical_after_bond_delete()
+    assert radical.GetAtomWithIdx(0).GetNumRadicalElectrons() == 1
+    assert open_valence(radical, 0) == 1
+    assert open_valence(radical, 1) == 0  # still carries its explicit H atom
+    assert open_valence(Chem.MolFromSmiles("c1ccccc1"), 0) == 1  # implicit H
+    assert open_valence(Chem.MolFromSmiles("[CH]1=CC=CC=C1"), 0) == 1  # bracket H
+    assert open_valence(_embedded("C"), 1) == 0  # hydrogen atoms never count
+
+
+@pytest.mark.parametrize("relax", [False, True])
+def test_attach_group_to_radical_after_bond_delete(relax):
+    mol = _phenyl_radical_after_bond_delete()
+    res = attach_group_to_atom(mol, 0, GROUPS["Methyl"], relax=relax)
+    smiles = set(Chem.MolToSmiles(Chem.RemoveHs(res)).split("."))
+    # Toluene, plus the hydrogen the bond deletion detached (left untouched).
+    assert Chem.CanonSmiles("Cc1ccccc1") in smiles
+    assert res.GetAtomWithIdx(0).GetNumRadicalElectrons() == 0
+    radicals = [a.GetIdx() for a in res.GetAtoms() if a.GetNumRadicalElectrons()]
+    assert all(res.GetAtomWithIdx(i).GetAtomicNum() == 1 for i in radicals)  # lone H only
+    new_c = next(n.GetIdx() for n in res.GetAtomWithIdx(0).GetNeighbors()
+                 if n.GetAtomicNum() == 6 and not n.GetIsAromatic())
+    conf = res.GetConformer()
+    assert 1.4 < _dist(conf, 0, new_c) < 1.6
+    # The group points out of the ring, not across it.
+    ring = np.array([list(conf.GetAtomPosition(i)) for i in range(6)])
+    centroid = ring.mean(axis=0)
+    assert np.linalg.norm(np.array(conf.GetAtomPosition(new_c)) - centroid) > 2.5
+    # Parent ring atoms stay where they were.
+    assert np.allclose(ring, mol.GetConformer().GetPositions()[:6], atol=1e-4)
+
+
+def test_attach_group_without_conformer_and_with_implicit_hydrogen():
+    res = attach_group_to_atom(Chem.MolFromSmiles("c1ccccc1"), 0, GROUPS["Hydroxyl"])
+    assert Chem.MolToSmiles(Chem.RemoveHs(res)) == Chem.CanonSmiles("Oc1ccccc1")
+    bracket = attach_group_to_atom(Chem.MolFromSmiles("[CH3]C"), 0, GROUPS["Fluoro"])
+    assert Chem.MolToSmiles(Chem.RemoveHs(bracket)) == Chem.CanonSmiles("FCC")
+
+
+@pytest.mark.parametrize("coords", ["linear", "planar"])
+def test_free_direction_handles_symmetric_neighbours(coords):
+    if coords == "linear":
+        pts = np.array([[0.0, 0, 0], [1.0, 0, 0], [-1.0, 0, 0]])
+        neighbours = [1, 2]
+    else:
+        ang = np.deg2rad([0, 120, 240])
+        pts = np.vstack([[0.0, 0, 0], np.c_[np.cos(ang), np.sin(ang), np.zeros(3)]])
+        neighbours = [1, 2, 3]
+    direction = _free_direction(pts, 0, neighbours)
+    assert np.isclose(np.linalg.norm(direction), 1.0)
+    for n in neighbours:
+        assert abs(np.dot(direction, pts[n])) < 1e-6
+    assert np.allclose(_free_direction(pts, 0, []), [1.0, 0.0, 0.0])
+
+
+def test_attach_group_rejects_saturated_or_bad_atom():
+    mol = _embedded("CC")
+    with pytest.raises(ValueError, match="no free valence"):
+        attach_group_to_atom(mol, 0, GROUPS["Methyl"])
+    with pytest.raises(ValueError, match="out of range"):
+        attach_group_to_atom(mol, 99, GROUPS["Methyl"])
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+def test_hydrogen_mode_attaches_group_to_bare_radical_carbon(qapp, immediate):
+    mol = _phenyl_radical_after_bond_delete()
+    picker = MagicMock()
+    picker.GetPickPosition.return_value = tuple(mol.GetConformer().GetAtomPosition(0))
+    dlg, mock_vtk, widget = _dialog_with_picker(mol, picker)
+    assert dlg.terminal_hydrogen_checkbox.isChecked()
+    dlg.click_mode_combo.setCurrentIndex(int(immediate))
+    dlg.relax_checkbox.setChecked(False)
+    dlg.group_combo.setCurrentText("Hydroxyl")
+    with patch.dict(sys.modules, {"vtk": mock_vtk}):
+        dlg._pick_atom(1, 1, widget)
+    if not immediate:
+        assert dlg.selected_atom_idx == 0
+        dlg.replace_button.click()
+    result = dlg.context.current_mol
+    assert Chem.CanonSmiles("Oc1ccccc1") in Chem.MolToSmiles(Chem.RemoveHs(result)).split(".")
+    assert "Attached Hydroxyl to atom 0" in dlg.context.show_status_message.call_args.args[0]
+    dlg.context.push_undo_checkpoint.assert_called_once()
+    dlg.close()
