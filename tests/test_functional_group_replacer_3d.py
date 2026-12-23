@@ -1257,3 +1257,68 @@ def test_hydrogen_mode_attaches_group_to_bare_radical_carbon(qapp, immediate):
     assert "Attached Hydroxyl to atom 0" in dlg.context.show_status_message.call_args.args[0]
     dlg.context.push_undo_checkpoint.assert_called_once()
     dlg.close()
+
+
+def _single_bonds_only(mol):
+    """The same structure with bonds made from distances, as for a metal complex."""
+    rw = Chem.RWMol(mol)
+    for atom in rw.GetAtoms():
+        atom.SetIsAromatic(False)
+    for bond in rw.GetBonds():
+        bond.SetIsAromatic(False)
+        bond.SetBondType(Chem.BondType.SINGLE)
+    Chem.SanitizeMol(rw)
+    return rw.GetMol()
+
+
+@pytest.mark.parametrize("relax", [True, False])
+def test_only_the_new_group_receives_hydrogens(relax):
+    benzonitrile = _single_bonds_only(_embedded("N#Cc1ccccc1"))
+    target = next(a.GetIdx() for a in benzonitrile.GetAtoms() if a.GetAtomicNum() == 1)
+    new = replace_atom_with_group(benzonitrile, target, "[*:1]C", relax=relax)
+    assert new.GetNumAtoms() == benzonitrile.GetNumAtoms() + 3
+    assert np.allclose(
+        np.delete(new.GetConformer().GetPositions()[: benzonitrile.GetNumAtoms()], target, 0),
+        np.delete(benzonitrile.GetConformer().GetPositions(), target, 0),
+    )
+
+
+@pytest.mark.parametrize("mmff", [True, False])
+def test_relaxation_keeps_clear_of_another_molecule(mmff, monkeypatch):
+    if not mmff:
+        monkeypatch.setattr(AllChem, "MMFFGetMoleculeProperties", lambda mol: None)
+    pair = Chem.CombineMols(_embedded("C"), _embedded("C"))
+    pair = Chem.Mol(pair)
+    Chem.SanitizeMol(pair)
+    conf = pair.GetConformer()
+    for i in range(5, 10):
+        p = conf.GetAtomPosition(i)
+        conf.SetAtomPosition(i, (p.x + 2.0, p.y, p.z))
+    assert relax_molecule_with_fixed_atoms(pair, range(5))
+    assert _dist(pair.GetConformer(), 0, 5) > 3.2
+
+
+def test_constraints_follow_the_atoms_when_a_heavy_atom_is_replaced(qapp):
+    # C0 C1 C2 O3, then H4-6 on C0, H7-8 on C1, H9-10 on C2, H11 on O3
+    mol = _embedded("CCCO")
+    dlg, _, _ = _dialog_with_picker(mol, MagicMock())
+    host = MagicMock()
+    dlg.context.get_main_window.return_value = host
+    host.get_constraints_3d.return_value = [
+        ["Distance", [1, 11], 3.0, 1.0e5],
+        ("Angle", (2, 3, 11), 105.0),
+        ["Distance", [0, 1], 1.5, 1.0e5],
+        ["Distance", [1, 4], 2.0, 1.0e5],
+    ]
+    dlg.relax_checkbox.setChecked(False)
+    dlg.terminal_hydrogen_checkbox.setChecked(False)
+    dlg.group_combo.setCurrentText("Fluoro")
+    dlg.selected_atom_idx = 0
+    dlg.update_selection_display()
+    dlg.replace_atom()
+    assert dlg.context.current_mol.GetAtomWithIdx(8).GetNeighbors()[0].GetIdx() == 3
+    host.set_constraints_3d.assert_called_once_with(
+        [["Distance", [1, 8], 3.0, 1.0e5], ["Angle", [2, 3, 8], 105.0]]
+    )
+    assert "2 constraint(s)" in dlg.context.show_status_message.call_args[0][0]
+    dlg.close()
