@@ -20,7 +20,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .chemistry import attach_group_to_atom, open_valence, replace_atom_with_group
+from .chemistry import (
+    attach_group_to_atom,
+    dropped_hydrogens,
+    open_valence,
+    renumber_constraints,
+    replace_atom_with_group,
+)
 from .groups import GROUP_CATEGORIES, GROUPS, get_group_smiles, search_groups
 from .settings import DEFAULT_SETTINGS
 
@@ -533,13 +539,29 @@ class FunctionalGroupReplacer(QWidget):
         self.clear_selection()
         # The current_mol setter stores the molecule and redraws the 3D view.
         self.context.current_mol = new_mol
+        removed = 0
+        if not attach:
+            removed = self._update_constraints(target, dropped_hydrogens(mol, target))
         self.context.push_undo_checkpoint()
         if attach:
             self.context.show_status_message(f"Attached {group_name} to atom {target}.")
         else:
-            self.context.show_status_message(
-                f"Replaced atom {target} with {group_name}."
-            )
+            message = f"Replaced atom {target} with {group_name}."
+            if removed:
+                message += f" {removed} constraint(s) on replaced atoms were removed."
+            self.context.show_status_message(message)
+
+    def _update_constraints(self, target: int, dropped: list[int]) -> int:
+        """Keep the host's saved constraints on their atoms; returns how many went."""
+        main_window = self.context.get_main_window()
+        if not hasattr(main_window, "get_constraints_3d"):
+            return 0
+        old = list(main_window.get_constraints_3d() or [])
+        if not old:
+            return 0
+        new = renumber_constraints(old, target, dropped)
+        main_window.set_constraints_3d(new)
+        return len(old) - len(new)
 
     def closeEvent(self, event: Any) -> None:
         """Clean up 3D viewport labels, interactor filters, and window registration on close."""

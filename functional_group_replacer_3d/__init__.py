@@ -27,7 +27,7 @@ from .groups import (
 from .settings import load_settings, save_settings
 
 PLUGIN_NAME = "3D Functional Group Replacer"
-PLUGIN_VERSION = "2.1.2"
+PLUGIN_VERSION = "2.1.3"
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
 PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9"
 PLUGIN_AUTHOR = "HiroYokoyama"
