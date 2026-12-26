@@ -38,7 +38,7 @@ Preferences are saved automatically in `functional_group_replacer_3d/settings.js
 2. Navigate to **Plugins** > **Plugin Installer...** (or **Plugin Manager...**).
 3. Search or locate **3D Functional Group Replacer** and click **Install**.
 
-Alternatively, you can download it directly from the [MoleditPy Plugin Explorer](https://hiroyokoyama.github.io/moleditpy-plugins/explorer/?q=3D+Functional+Group+Replacer).
+Alternatively, you can download it directly from the [MoleditPy Plugin Explorer](https://hiroyokoyama.github.io/moleditpy-plugins/explorer/?n=3D+Functional+Group+Replacer).
 
 ### Manual Installation
 Clone or download this repository into your MoleditPy plugins directory:
