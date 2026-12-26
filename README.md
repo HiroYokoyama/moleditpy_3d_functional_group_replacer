@@ -41,15 +41,22 @@ Preferences are saved automatically in `functional_group_replacer_3d/settings.js
 Alternatively, you can download it directly from the [MoleditPy Plugin Explorer](https://hiroyokoyama.github.io/moleditpy-plugins/explorer/?n=3D+Functional+Group+Replacer).
 
 ### Manual Installation
-Clone or download this repository into your MoleditPy plugins directory:
+Clone or download this repository to any folder outside the plugins directory, then copy only the `functional_group_replacer_3d` package folder into your MoleditPy plugins directory:
+
+```bat
+:: On Windows (Command Prompt):
+git clone https://github.com/HiroYokoyama/moleditpy_3d_functional_group_replacer.git
+xcopy /E /I moleditpy_3d_functional_group_replacer\functional_group_replacer_3d %USERPROFILE%\.moleditpy\plugins\functional_group_replacer_3d
+```
 
 ```bash
-# On Windows:
-git clone https://github.com/HiroYokoyama/moleditpy_3d_functional_group_replacer.git %USERPROFILE%\.moleditpy\plugins\functional_group_replacer_3d
-
 # On Linux/macOS:
-git clone https://github.com/HiroYokoyama/moleditpy_3d_functional_group_replacer.git ~/.moleditpy/plugins/functional_group_replacer_3d
+git clone https://github.com/HiroYokoyama/moleditpy_3d_functional_group_replacer.git
+mkdir -p ~/.moleditpy/plugins
+cp -r moleditpy_3d_functional_group_replacer/functional_group_replacer_3d ~/.moleditpy/plugins/
 ```
+
+Do not clone the repository into the plugins directory itself: MoleditPy would also load the repository's test and script files as plugins.
 
 Restart MoleditPy or run **Plugins** > **Reload Plugins**.
 
